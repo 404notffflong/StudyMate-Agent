@@ -1,0 +1,37 @@
+/* ==========================================================================
+   StudyMate Design System v2 — Dark token mapping
+   默认浅色（白 / 蓝）。暗色仅作为用户在设置里主动选择的可选项保留。
+   本文件只做变量映射，不含任何组件规则。
+   ========================================================================== */
+
+html[data-theme='dark'] {
+  --page-bg: #0d1522;
+  --surface: #121d2d;
+  --surface-soft: #172537;
+  --surface-raised: #1a2a40;
+
+  --ink: #e8eef7;
+  --text-secondary: #b3c2d6;
+  --muted: #8598b1;
+  --line: #26374e;
+  --line-strong: #334861;
+
+  --accent: #6d9bff;
+  --accent-strong: #8db2ff;
+  --accent-soft: #1b3157;
+  --blue-50: #16253c;
+  --blue-100: #1d3355;
+  --blue-200: #2b4a78;
+  --blue-500: #6d9bff;
+  --blue-600: #8db2ff;
+  --blue-700: #b3ccff;
+
+  --cyan: #6d9bff;
+  --positive: #5cc2a2;
+  --warning: #d7ae6b;
+  --negative: #e99088;
+
+  --shadow: none;
+  --shadow-float: 0 12px 32px -12px rgba(0, 0, 0, .55);
+  color-scheme: dark;
+}

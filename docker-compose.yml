@@ -1,0 +1,50 @@
+services:
+  database:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: studymate_db
+      MYSQL_USER: studymate
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your local .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in your local .env}
+    ports:
+      - "3307:3306"
+    volumes:
+      - studymate_data:/var/lib/mysql
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h localhost -u root --silent"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  agent:
+    build: ./agent-service
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: mysql
+      DB_URL: jdbc:mysql://database:3306/studymate_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      DB_USERNAME: studymate
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your local .env}
+      AGENT_URL: http://agent:8001
+      CORS_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:5173}
+      DEEPSEEK_MODEL_NAME: ${DEEPSEEK_MODEL_NAME:-DeepSeek-V4.1-Flash}
+    depends_on:
+      database:
+        condition: service_healthy
+      agent:
+        condition: service_started
+    ports:
+      - "8080:8080"
+  web:
+    build: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+volumes:
+  studymate_data:

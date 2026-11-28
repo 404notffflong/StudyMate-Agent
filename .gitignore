@@ -1,0 +1,36 @@
+# Local secrets. Only the empty/example templates belong in source control.
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.local
+*.pem
+*.key
+
+# Local databases, uploads, and runtime artifacts
+data/
+*.db
+*.sqlite
+*.sqlite3
+.taste-skill/
+.workbuddy/
+.venv/
+**/.venv/
+node_modules/
+dist/
+target/
+backend/data/
+backend/.tools/
+*.log
+.run/
+.playwright-mcp/
+__pycache__/
+*.py[cod]
+.idea/
+.vscode/
+
+# Internal handoff, QA notes, and assets pending provenance review
+/AGENT_HANDOFF.md
+/docs/project-audit-2026-11-27.md
+/frontend/public/assets/ship.webp
+/frontend/public/assets/providers/

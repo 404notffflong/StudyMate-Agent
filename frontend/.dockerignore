@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+.env
+.env.*
+public/assets/ship.webp
+public/assets/providers/
