@@ -31,7 +31,9 @@ git clone https://github.com/404notffflong/StudyMate-Agent.git
 
 3. 按下面的「本地运行」步骤启动项目，改好代码后提交 Pull Request，或联系仓库维护者合并你的改动。
 
-## 本地运行（Windows 开发）
+## 本地运行（仅面向一起开发的开发者）
+
+> 以下步骤仅面向想在本机跑代码、参与开发的开发者；这里出现的 `localhost` 是开发者自己电脑上的地址，与线上公网地址无关。普通用户直接访问上方公网链接即可，无需阅读本部分。
 
 需要 **JDK 25、Python 3.11+、Node.js 22.18+**。在下载或克隆后的项目根目录打开 PowerShell。
 运行 AI 功能时请使用自己的模型 API Key。
