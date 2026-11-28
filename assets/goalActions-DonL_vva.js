@@ -1,1 +1,0 @@
-import{E as e}from"./index-BC8py2PR.js";import{O as a}from"./index-B8dTvhXM.js";async function o(t){try{await e.confirm("关联的计划、任务、学习记录和计划反馈将一起删除，无法恢复。","永久删除「"+t.title+"」？",{type:"warning",confirmButtonText:"永久删除",cancelButtonText:"保留目标",autofocus:!1})}catch{return!1}return await a.delete("/goals/"+t.id+"/permanent"),!0}export{o as p};
