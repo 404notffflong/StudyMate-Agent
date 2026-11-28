@@ -1,6 +1,7 @@
 # Local secrets. Only the empty/example templates belong in source control.
 .env
 .env.*
+.deploy/
 !.env.example
 !.env.production.example
 *.local

@@ -4,9 +4,13 @@ import { useAuthStore } from '@/stores/auth'
 // 滚动位置由 App.vue 在路由切换时统一管理，关掉浏览器的自动恢复，避免前进/后退时把页面又拽回旧位置
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
 
+const staticDemo = import.meta.env.MODE === 'pages'
 const router = createRouter({
-  history: createWebHistory(),
-  routes: [
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes: staticDemo ? [
+    { path: '/', component: () => import('@/components/StaticPreview.vue'), meta: { title: 'StudyMate 学习工作台' } },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ] : [
     { path: '/', component: () => import('@/views/LandingView.vue'), meta: { public: true, title: 'StudyMate · 你的 AI 学习搭档' } },
     { path: '/login', component: () => import('@/views/AuthView.vue'), meta: { guest: true } },
     { path: '/register', component: () => import('@/views/AuthView.vue'), meta: { guest: true } },
@@ -32,6 +36,7 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+  if (staticDemo) return true
   const auth = useAuthStore()
   await auth.bootstrap()
   if (to.meta.public) return true

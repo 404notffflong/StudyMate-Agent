@@ -1,10 +1,14 @@
 # StudyMate Agent
 
-StudyMate 是一个可在自己电脑上运行的 AI 学习工作台。从制定目标、排学习计划、完成任务到每周复盘，可以在同一个地方管理多个学习目标。
+**[打开 StudyMate 在线学习工作台](http://39.107.50.254/)**
 
-**使用 AI 功能前，请配置自己的模型 API Key。项目不附带可用的 DeepSeek 密钥。**
+StudyMate 是一个开源 AI 学习工作台，帮助你管理学习目标、安排任务和复盘进度。
 
-## 能做什么
+## 在线使用
+
+直接打开上方链接即可在浏览器使用，无需下载、安装或配置。注册一个账号就能使用完整的计划、任务、助手、知识库与复盘功能。
+
+## 完整项目功能
 
 - **学习计划**：根据目标、期限和已有任务生成或调整计划，给其他进行中的目标预留时间。调整可逐项对比和确认。
 - **学习任务**：在总周视图查看多个目标的安排，勾选小任务，用番茄钟记录专注时间。
@@ -14,20 +18,23 @@ StudyMate 是一个可在自己电脑上运行的 AI 学习工作台。从制定
 
 计划生成由 LangGraph 串联学习进度分析、模型规划、教学复核和规则校验。日期、单目标时长、跨目标总时长和任务数量由程序校验。
 
-## Windows 安装包
+## 一起开发
 
-Windows 10 / 11 x64 用户可以从 [v0.1.1 Release](https://github.com/404notffflong/StudyMate/releases/tag/v0.1.1) 下载
-`StudyMate-v0.1.1-Windows-x64-Setup.exe`。双击安装后，StudyMate 会在默认浏览器打开本地工作台。
-以后可从开始菜单打开 StudyMate。使用结束后，在启动窗口点击「停止并退出」。
+想一起参与开发，先拿到源码在本地跑起来：
 
-安装包已经包含 Java、Python 和 Node.js 运行时。数据与日志保存在
-`%LOCALAPPDATA%\StudyMate\user`。工作台使用本机回环地址，跨电脑使用同一个学习小组需要另外部署共享服务。
-首次使用 AI 功能，在「账户菜单 → 设置 → AI 模型」添加并启用自己的模型配置。
-安装包尚未做代码签名，可用 Release 附带的 SHA-256 校验文件核对下载内容。
+1. 在仓库页面点 **Code → Download ZIP** 下载源码压缩包；也可以从 [GitHub Releases](https://github.com/404notffflong/StudyMate-Agent/releases) 下载 `Source code (zip)` / `Source code (tar.gz)`。
+2. 或者直接克隆仓库：
 
-## Windows 源码运行
+```bash
+git clone https://github.com/404notffflong/StudyMate-Agent.git
+```
+
+3. 按下面的「本地运行」步骤启动项目，改好代码后提交 Pull Request，或联系仓库维护者合并你的改动。
+
+## 本地运行（Windows 开发）
 
 需要 **JDK 25、Python 3.11+、Node.js 22.18+**。在下载或克隆后的项目根目录打开 PowerShell。
+运行 AI 功能时请使用自己的模型 API Key。
 
 ### 1. 配置自己的 DeepSeek 密钥
 
