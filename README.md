@@ -14,7 +14,18 @@ StudyMate 是一个可在自己电脑上运行的 AI 学习工作台。从制定
 
 计划生成由 LangGraph 串联学习进度分析、模型规划、教学复核和规则校验。日期、单目标时长、跨目标总时长和任务数量由程序校验。
 
-## Windows 本地运行
+## Windows 安装包
+
+Windows 10 / 11 x64 用户可以从 [v0.1.1 Release](https://github.com/404notffflong/StudyMate/releases/tag/v0.1.1) 下载
+`StudyMate-v0.1.1-Windows-x64-Setup.exe`。双击安装后，StudyMate 会在默认浏览器打开本地工作台。
+以后可从开始菜单打开 StudyMate。使用结束后，在启动窗口点击「停止并退出」。
+
+安装包已经包含 Java、Python 和 Node.js 运行时。数据与日志保存在
+`%LOCALAPPDATA%\StudyMate\user`。工作台使用本机回环地址，跨电脑使用同一个学习小组需要另外部署共享服务。
+首次使用 AI 功能，在「账户菜单 → 设置 → AI 模型」添加并启用自己的模型配置。
+安装包尚未做代码签名，可用 Release 附带的 SHA-256 校验文件核对下载内容。
+
+## Windows 源码运行
 
 需要 **JDK 25、Python 3.11+、Node.js 22.18+**。在下载或克隆后的项目根目录打开 PowerShell。
 

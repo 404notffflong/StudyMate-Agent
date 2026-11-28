@@ -6,6 +6,7 @@ const fs = require('fs')
 const path = require('path')
 
 const PORT = Number(process.env.PORT || 4173)
+const HOST = process.env.HOST || '0.0.0.0'
 const DIST = path.join(__dirname, 'frontend', 'dist')
 const BACKEND_HOST = process.env.BACKEND_HOST || '127.0.0.1'
 const BACKEND_PORT = Number(process.env.BACKEND_PORT || 8080)
@@ -91,6 +92,6 @@ http
     if (req.url === '/api' || req.url.startsWith('/api/')) return proxyApi(req, res)
     return serveStatic(req, res)
   })
-  .listen(PORT, '0.0.0.0', () => {
-    console.log(`StudyMate public server ready on http://0.0.0.0:${PORT} -> backend ${BACKEND_HOST}:${BACKEND_PORT}`)
+  .listen(PORT, HOST, () => {
+    console.log(`StudyMate server ready on http://${HOST}:${PORT} -> backend ${BACKEND_HOST}:${BACKEND_PORT}`)
   })
