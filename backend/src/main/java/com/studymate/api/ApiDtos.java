@@ -33,7 +33,7 @@ public final class ApiDtos {
     public record RecordRequest(@NotNull Long taskId, String studyDate,
                                 @NotNull @Min(1) @Max(720) Integer durationMinutes,
                                 @Size(max = 1000) String notes) {}
-    public record ChatRequest(@Size(max = 4000) String text, List<Long> attachmentIds) {}
+    public record ChatRequest(@Size(max = 4000) String text, List<Long> attachmentIds, Boolean allowWrite) {}
     public record PlanTask(String taskDate, String title, String description, String stage,
                            Integer estimatedMinutes, String priority) {}
     public record ScheduleMove(Long taskId, java.time.LocalDate date, int minutes) {}

@@ -571,6 +571,8 @@ public class StudyMateController {
                     return item;
                 }).toList();
         Map<String, Object> context = new LinkedHashMap<>();
+        context.put("allowWrite", Boolean.TRUE.equals(request.allowWrite()));
+        context.put("today", LocalDate.now().toString());
         context.put("openTasks", currentTasks.size() - completed);
         context.put("completedTasks", completed);
         context.put("dailyMinutes", limits.minutes());
@@ -597,11 +599,66 @@ public class StudyMateController {
         }
     }
 
+    private int writeMinutes(Object raw) {
+        int minutes = Integer.parseInt(String.valueOf(raw));
+        if (minutes < 15 || minutes > 720) throw badRequest("分钟数应在 15 至 720 之间");
+        return minutes;
+    }
+
+    private String writeTitle(Object raw, int max) {
+        if (!(raw instanceof String title) || title.isBlank() || title.length() > max)
+            throw badRequest("助手返回的标题无效，请重试");
+        return title.trim();
+    }
+
+    private String applyChatWrite(Long uid, Map<?,?> write) {
+        lockSchedule(uid);
+        boolean newGoal = write.get("goalId") == null;
+        StudyGoal goal;
+        if (newGoal) {
+            goal = new StudyGoal();
+            goal.setTitle(writeTitle(write.get("title"), 180));
+            goal.setDeadline(parseDate(String.valueOf(write.get("deadline"))));
+            goal.setStartDate(LocalDate.now());
+            if (goal.getDeadline().isBefore(goal.getStartDate())) throw badRequest("目标截止日期已过");
+            goal.setDailyMinutes(writeMinutes(write.get("dailyMinutes")));
+            goal.setUserId(uid);
+            goal.setStatus("ACTIVE");
+            goal.setCreatedAt(LocalDateTime.now());
+            goals.insert(goal);
+        } else {
+            goal = lockGoal(uid, Long.valueOf(String.valueOf(write.get("goalId"))));
+            if (!"ACTIVE".equals(goal.getStatus())) throw badRequest("目标未启用");
+        }
+        if (!(write.get("tasks") instanceof List<?> items) || items.size() > 100)
+            throw badRequest("任务列表无效");
+        List<PlanTask> additions = new ArrayList<>();
+        for (Object raw : items) {
+            if (!(raw instanceof Map<?,?> item)) throw badRequest("任务格式无效");
+            LocalDate day = parseDate(String.valueOf(item.get("date")));
+            if (day.isBefore(LocalDate.now()) || day.isBefore(goal.getStartDate()) || day.isAfter(goal.getDeadline()))
+                throw badRequest("任务日期超出目标范围");
+            additions.add(new PlanTask(day.toString(), writeTitle(item.get("title"), 240), "", "学习与练习",
+                    writeMinutes(item.get("minutes")), "MEDIUM"));
+        }
+        if (!additions.isEmpty()) {
+            checkCapacity(uid, goal, List.of(), additions);
+            StudyPlan plan = plans.selectOne(Wrappers.<StudyPlan>lambdaQuery().eq(StudyPlan::getGoalId, goal.getId())
+                    .eq(StudyPlan::getUserId, uid).eq(StudyPlan::getStatus, "ACTIVE").orderByDesc(StudyPlan::getVersion).last("LIMIT 1"));
+            if (plan == null) saveInitialPlan(uid, goal, new PlanDraft("学习助手创建", "assistant", additions, List.of(), List.of()));
+            else for (PlanTask task : additions) insertTask(uid, goal, plan, task, parseDate(task.taskDate()), task.estimatedMinutes());
+        }
+        return (newGoal ? "已创建目标「" : "目标「") + goal.getTitle() + "」，已添加 " + additions.size() + " 项任务。";
+    }
+
     private ChatReply saveAssistant(Long uid, PreparedChat prepared, Map<String, Object> result,
                                     Consumer<String> progress) {
         if (result == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型返回空结果，请重试。");
         String reply = String.valueOf(result.getOrDefault("reply", "我会结合你的目标和任务一起规划。"));
         String provider = String.valueOf(result.getOrDefault("provider", "deepseek"));
+        if (Boolean.TRUE.equals(prepared.context().get("allowWrite")) && result.get("write") instanceof Map<?,?> write) {
+            reply = applyChatWrite(uid, write);
+        }
         addMessage(uid, prepared.conversationId(), "assistant", reply);
         recordExecution(uid, "CHAT", "COMPLETED", prepared.text(), provider + " 学习助手回复", prepared.started());
         progress.accept("回复已生成，正在更新长期记忆");
@@ -634,7 +691,7 @@ public class StudyMateController {
             ChatReply saved;
             synchronized (job) {
                 if (job.stopRequested || "STOPPED".equals(job.status)) return;
-                saved = saveAssistant(job.userId, prepared, result, message -> {});
+                saved = transactions.execute(status -> saveAssistant(job.userId, prepared, result, message -> {}));
                 job.assistantSaved = true;
                 job.reply = saved.reply();
                 job.provider = saved.provider();

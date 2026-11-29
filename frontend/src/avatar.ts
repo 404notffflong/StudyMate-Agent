@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { effectScope, ref, watch } from 'vue'
 import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
@@ -31,7 +31,7 @@ export function useUserAvatar() {
   const auth = useAuthStore()
   if (!watchedStores.has(auth)) {
     watchedStores.add(auth)
-    watch(
+    effectScope(true).run(() => watch(
       () => [auth.token, auth.user?.id, auth.user?.avatarVersion],
       ([token, userId, avatarVersion]) => {
         requestSequence += 1
@@ -39,7 +39,7 @@ export function useUserAvatar() {
         if (token && userId && avatarVersion) void loadAvatar()
       },
       { immediate: true },
-    )
+    ))
   }
   return { avatarUrl, refreshAvatar: loadAvatar }
 }

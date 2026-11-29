@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.studymate.domain.*;
 import com.studymate.mapper.*;
 import jakarta.validation.Valid;
+import org.springframework.transaction.annotation.Transactional;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -58,7 +61,7 @@ public class GroupController {
         this.tasks = tasks;
     }
 
-    public record CreateGroupRequest(@NotBlank @Size(max = 120) String name) {}
+    public record CreateGroupRequest(@NotBlank @Size(max = 120) String name, Boolean publicJoin, @Min(2) @Max(500) Integer memberLimit) {}
     public record JoinGroupRequest(@NotBlank @Size(max = 16) String inviteCode) {}
     public record MessageRequest(@NotBlank @Size(max = 2000) String content) {}
     public record ReadRequest(@NotNull Long lastMessageId) {}
@@ -71,11 +74,14 @@ public class GroupController {
     public record GroupDetail(GroupView group, List<MemberView> members, List<RankRow> ranking) {}
 
     @PostMapping
+    @Transactional
     public GroupView create(Authentication auth, @Valid @RequestBody CreateGroupRequest request) {
         long uid = userId(auth);
         StudyGroup group = new StudyGroup();
         group.setName(request.name().trim());
         group.setOwnerId(uid);
+        group.setPublicJoin(Boolean.TRUE.equals(request.publicJoin()));
+        group.setMemberLimit(request.memberLimit());
         group.setInviteCode(newInviteCode());
         group.setCreatedAt(LocalDateTime.now());
         groups.insert(group);
@@ -88,15 +94,76 @@ public class GroupController {
         return groupView(group, "LEADER", 1, 0, false);
     }
 
+    @Transactional
     @PostMapping("/join")
     public GroupView join(Authentication auth, @Valid @RequestBody JoinGroupRequest request) {
         long uid = userId(auth);
         String code = request.inviteCode().trim().toUpperCase(Locale.ROOT);
         StudyGroup group = groups.selectOne(Wrappers.<StudyGroup>lambdaQuery()
-                .eq(StudyGroup::getInviteCode, code));
+                .eq(StudyGroup::getInviteCode, code).last("FOR UPDATE"));
         if (group == null) throw badRequest("邀请码无效");
+        return addMember(uid, group);
+    }
+
+    private StudyGroup lockGroup(Long id) {
+        StudyGroup group = groups.selectOne(Wrappers.<StudyGroup>lambdaQuery().eq(StudyGroup::getId, id).last("FOR UPDATE"));
+        if (group == null) throw notFound("小组不存在");
+        return group;
+    }
+
+    public record PublicGroup(Long id, String name, int memberCount, Integer memberLimit) {}
+
+    @GetMapping("/public")
+    public List<PublicGroup> plaza() {
+        return groups.selectList(Wrappers.<StudyGroup>lambdaQuery().eq(StudyGroup::getPublicJoin, true))
+                .stream().map(g -> new PublicGroup(g.getId(), g.getName(), memberCount(g.getId()), g.getMemberLimit())).toList();
+    }
+
+    @Transactional
+    @PostMapping("/{id}/join")
+    public GroupView joinPublic(Authentication auth, @PathVariable Long id) {
+        StudyGroup group = lockGroup(id);
+        if (!Boolean.TRUE.equals(group.getPublicJoin())) throw badRequest("该小组需要邀请码");
+        return addMember(userId(auth), group);
+    }
+
+    @Transactional
+    @DeleteMapping("/{id}/members/{uid}")
+    public void removeMember(Authentication auth, @PathVariable Long id, @PathVariable Long uid) {
+        StudyGroup group = lockGroup(id);
+        long actor = userId(auth);
+        if (uid.equals(group.getOwnerId()) || (actor != uid && actor != group.getOwnerId()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权移除此成员");
+        members.deleteById(requireMember(uid, id).getId());
+        states.delete(Wrappers.<GroupMemberState>lambdaQuery().eq(GroupMemberState::getGroupId,id).eq(GroupMemberState::getUserId,uid));
+    }
+
+    @Transactional
+    @DeleteMapping("/{id}")
+    public void dissolve(Authentication auth, @PathVariable Long id) {
+        if (lockGroup(id).getOwnerId() != userId(auth)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅组长可解散");
+        states.delete(Wrappers.<GroupMemberState>lambdaQuery().eq(GroupMemberState::getGroupId,id));
+        members.delete(Wrappers.<GroupMember>lambdaQuery().eq(GroupMember::getGroupId,id));
+        messages.delete(Wrappers.<GroupMessage>lambdaQuery().eq(GroupMessage::getGroupId,id));
+        files.delete(Wrappers.<GroupFile>lambdaQuery().eq(GroupFile::getGroupId,id));
+        groups.deleteById(id);
+        var directory = storageRoot().resolve(String.valueOf(id));
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCommit() {
+                        try {
+                            org.springframework.util.FileSystemUtils.deleteRecursively(directory);
+                        } catch (IOException ex) {
+                            org.slf4j.LoggerFactory.getLogger(GroupController.class).warn("无法清理小组资料目录 {}", directory, ex);
+                        }
+                    }
+                });
+    }
+
+    private GroupView addMember(long uid, StudyGroup group) {
         GroupMember existing = member(uid, group.getId());
         if (existing != null) return groupView(group, existing.getRole(), memberCount(group.getId()), unreadCount(uid, group.getId()), state(uid, group.getId()).getMuted() == Boolean.TRUE);
+        if (group.getMemberLimit() != null && memberCount(group.getId()) >= group.getMemberLimit()) throw badRequest("小组人数已满");
         GroupMember row = new GroupMember();
         row.setGroupId(group.getId());
         row.setUserId(uid);
@@ -120,6 +187,16 @@ public class GroupController {
                         unreadCount(uid, m.getGroupId()), state(uid, m.getGroupId()).getMuted() == Boolean.TRUE))
                 .sorted(Comparator.comparing(GroupView::id))
                 .toList();
+    }
+
+    @GetMapping("/{id}/avatar-versions")
+    public Map<Long,String> avatarVersions(Authentication auth, @PathVariable Long id) {
+        requireMember(userId(auth), id);
+        var ids = members.selectList(Wrappers.<GroupMember>lambdaQuery().eq(GroupMember::getGroupId,id))
+                .stream().map(GroupMember::getUserId).toList();
+        return users.selectList(Wrappers.<UserAccount>lambdaQuery().select(UserAccount::getId, UserAccount::getAvatarUpdatedAt)
+                .in(UserAccount::getId, ids)).stream().collect(Collectors.toMap(UserAccount::getId,
+                        u -> Objects.toString(u.getAvatarUpdatedAt(), "")));
     }
 
     @GetMapping("/{id}/members/{memberId}/avatar")
@@ -155,7 +232,8 @@ public class GroupController {
         requireMember(userId(auth), id);
         List<GroupMessage> rows = messages.selectList(Wrappers.<GroupMessage>lambdaQuery()
                 .eq(GroupMessage::getGroupId, id).gt(GroupMessage::getId, after)
-                .orderByAsc(GroupMessage::getId).last("LIMIT 100"));
+                .orderBy(true, after > 0, GroupMessage::getId).last("LIMIT 100"));
+        if (after == 0) Collections.reverse(rows);
         if (rows.isEmpty()) return List.of();
         Map<Long, UserAccount> userMap = userMap(rows.stream().map(GroupMessage::getUserId).distinct().toList());
         return rows.stream().map(m -> new MessageView(m.getId(), m.getUserId(),

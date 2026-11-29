@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { isAxiosError } from 'axios'
 import { UserFilled } from '@element-plus/icons-vue'
 import { useUserAvatar } from '@/avatar'
 import { ElMessage } from 'element-plus'
@@ -21,6 +22,42 @@ const tab = ref<'rank' | 'chat' | 'files'>('rank')
 const loading = ref(true)
 const createOpen = ref(false)
 const joinOpen = ref(false)
+const publicJoin = ref(false)
+const memberLimit = ref(30)
+const plazaOpen = ref(false)
+type PublicGroup = { id: number; name: string; memberCount: number; memberLimit: number | null }
+const publicGroups = ref<PublicGroup[]>([])
+async function openPlaza() {
+  try {
+    publicGroups.value = (await api.get('/groups/public')).data
+    plazaOpen.value = true
+  } catch (error) { ElMessage.error(errorText(error)) }
+}
+
+async function enterPublic(group: PublicGroup) {
+  try {
+    await api.post(`/groups/${group.id}/join`)
+    plazaOpen.value = false
+    await loadGroups()
+    await select(group.id)
+  } catch (error) { ElMessage.error(errorText(error)); await openPlaza() }
+}
+
+async function changeMembership(member?: Pick<MemberRow, 'userId' | 'displayName'>) {
+  const group = current.value
+  if (!group) return
+  const dissolve = !member && group.role === 'LEADER'
+  const action = member ? '移除 ' + member.displayName : dissolve ? '解散小组并清除群消息和资料' : '退出小组'
+  if (!window.confirm(`确定${action}（${group.name}）？`)) return
+  try {
+    const path = '/groups/' + group.id
+    await api.delete(dissolve ? path : path + '/members/' + (member?.userId ?? auth.user?.id))
+    if (!member) { currentId.value = null; detail.value = null; selection++ }
+    await loadGroups()
+    if (member) await select(group.id)
+  } catch (error) { ElMessage.error(errorText(error)) }
+}
+
 const createName = ref('')
 const inviteCode = ref('')
 const saving = ref(false)
@@ -63,7 +100,12 @@ async function toggleMute() {
   } catch (error) { ElMessage.error(errorText(error)) }
 }
 
-watch(tab, (value) => { if (value === 'chat') void markRead() })
+watch(tab, async value => {
+  if (value !== 'chat') return
+  await nextTick()
+  if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
+  void markRead()
+})
 
 async function loadGroups() {
   loading.value = true
@@ -105,8 +147,10 @@ async function loadMessages() {
     const { data } = await api.get<MessageRow[]>(`/groups/${id}/messages`, { params: { after: lastMessageId.value } })
     if (request !== selection) return
     if (data.length) {
+      const list = scroller.value
+      const follow = !messages.value.length || !list || list.scrollHeight - list.scrollTop - list.clientHeight < 48
       messages.value = [...messages.value, ...data].slice(-200)
-      requestAnimationFrame(() => { if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight })
+      if (follow) requestAnimationFrame(() => { if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight })
       if (tab.value === 'chat') void markRead()
     }
   } catch (error) {
@@ -130,7 +174,7 @@ async function createGroup() {
   if (!createName.value.trim()) { ElMessage.warning('请填写小组名称'); return }
   saving.value = true
   try {
-    const created = (await api.post('/groups', { name: createName.value.trim() })).data as GroupRow
+    const created = (await api.post('/groups', { name: createName.value.trim(), publicJoin: publicJoin.value, memberLimit: memberLimit.value })).data as GroupRow
     createOpen.value = false
     createName.value = ''
     await loadGroups()
@@ -254,11 +298,13 @@ function timeText(value?: string) {
 
 const { avatarUrl: ownAvatar } = useUserAvatar()
 const memberAvatars = ref(new Map<number, string>())
+let avatarVersions: Record<number, string> = {}
 const requestedAvatars = new Set<number>()
 
 function clearMemberAvatars() {
   for (const url of memberAvatars.value.values()) URL.revokeObjectURL(url)
   memberAvatars.value.clear()
+  avatarVersions = {}
   requestedAvatars.clear()
 }
 
@@ -286,9 +332,42 @@ watch([messages, rows, tab], () => {
   }
 })
 
+let checkingVersions = false
+async function refreshVersions() {
+  const groupId = currentId.value
+  const request = selection
+  if (!groupId || checkingVersions || tab.value === 'rank') return
+  checkingVersions = true
+  try {
+    const { data } = await api.get<Record<number, string>>(`/groups/${groupId}/avatar-versions`)
+    if (request !== selection) return
+    const visible = tab.value === 'chat' ? messages.value : rows.value
+    for (const id of new Set(visible.map(row => row.userId))) {
+      if (id === auth.user?.id || avatarVersions[id] === data[id]) continue
+      requestedAvatars.delete(id)
+      const old = memberAvatars.value.get(id)
+      if (old) URL.revokeObjectURL(old)
+      memberAvatars.value.delete(id)
+      if (data[id]) await loadMemberAvatar(groupId, id, request)
+      if (request !== selection) return
+    }
+    avatarVersions = data
+  } catch (error) {
+    if (request === selection && isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) {
+      selection++
+      currentId.value = null
+      detail.value = null
+      clearMemberAvatars()
+      await loadGroups()
+    }
+  }
+  finally { checkingVersions = false }
+}
+
 onMounted(async () => {
   await loadGroups()
   if (active) pollTimer = window.setInterval(() => {
+    if (!document.hidden) void refreshVersions()
     if (!document.hidden && tab.value === 'chat') void loadMessages()
   }, 3000)
 })
@@ -305,6 +384,7 @@ onBeforeUnmount(() => {
     <div class="page-heading">
       <div><h1>学习小组</h1></div>
       <div class="heading-actions">
+        <button class="secondary-button" @click="openPlaza">小组广场</button>
         <button class="secondary-button" @click="joinOpen = true">邀请码加入</button>
         <button class="primary-button" @click="createOpen = true">创建小组</button>
       </div>
@@ -321,6 +401,7 @@ onBeforeUnmount(() => {
         <section class="panel group-summary">
           <div><strong>{{ current.name }}</strong><span class="soft-tag">{{ current.role === 'LEADER' ? '组长' : '组员' }}</span></div>
           <div class="group-summary-right">
+            <button class="mute-toggle" @click="changeMembership()">{{ current.role === 'LEADER' ? '解散小组' : '退出小组' }}</button>
             <button class="code-chip" @click="copyCode">邀请码 <b>{{ current.inviteCode }}</b></button>
             <button class="mute-toggle" :class="{ on: current.muted }" :aria-pressed="current.muted" :title="current.muted ? '点击恢复消息提醒' : '点击开启消息免打扰'" @click="toggleMute">{{ current.muted ? '已免打扰' : '消息提醒' }}</button>
           </div>
@@ -339,6 +420,7 @@ onBeforeUnmount(() => {
               <span class="rank-name">{{ row.displayName }}<small v-if="row.userId === auth.user?.id">我</small></span>
               <span class="rank-metric">{{ row.minutes }} 分钟</span>
               <span class="rank-metric">{{ row.completed }} 项完成</span>
+              <button v-if="current.role === 'LEADER' && row.userId !== auth.user?.id" class="text-button" @click="changeMembership(row)">移除</button>
               <b class="rank-score">{{ row.score }}</b>
             </div>
             <div v-if="!detail.ranking.length" class="empty-state">暂无排行数据</div>
@@ -387,13 +469,23 @@ onBeforeUnmount(() => {
       <div v-else class="panel empty-state">创建或加入一个小组后即可查看内容</div>
     </template>
 
+    <el-dialog v-model="plazaOpen" title="小组广场" width="min(480px, 94vw)">
+      <p v-if="!publicGroups.length">暂时没有公开小组</p>
+      <div v-for="group in publicGroups" :key="group.id" class="plaza-row">
+        <strong>{{ group.name }}</strong><span>{{ group.memberCount }} / {{ group.memberLimit ?? '不限' }} 人</span>
+        <button class="secondary-button" :disabled="groups.some(g => g.id === group.id) || (group.memberLimit !== null && group.memberCount >= group.memberLimit)" @click="enterPublic(group)">{{ groups.some(g => g.id === group.id) ? '已加入' : group.memberLimit === group.memberCount ? '已满' : '加入' }}</button>
+      </div>
+    </el-dialog>
     <el-dialog v-model="createOpen" title="创建学习小组" width="min(420px, 94vw)">
+      <el-checkbox v-model="publicJoin">公开加入（在小组广场展示）</el-checkbox>
+      <label class="group-form-label">人数上限（含组长）<el-input-number v-model="memberLimit" :min="2" :max="500" :precision="0" /></label>
       <label class="group-form-label">小组名称<input v-model="createName" maxlength="120" placeholder="例如：考研英语冲刺组" /></label>
       <template #footer><div class="dialog-actions"><button class="secondary-button" @click="createOpen = false">取消</button><button class="primary-button" :disabled="saving" @click="createGroup">创建</button></div></template>
     </el-dialog>
     <el-dialog v-model="joinOpen" title="用邀请码加入" width="min(420px, 94vw)">
       <label class="group-form-label">邀请码<input v-model="inviteCode" maxlength="16" placeholder="8 位邀请码" /></label>
-      <template #footer><div class="dialog-actions"><button class="secondary-button" @click="joinOpen = false">取消</button><button class="primary-button" :disabled="saving" @click="joinGroup">加入</button></div></template>
+      <template #footer><div class="dialog-actions"><button class="secondary-button" @click="openPlaza">小组广场</button>
+        <button class="secondary-button" @click="joinOpen = false">取消</button><button class="primary-button" :disabled="saving" @click="joinGroup">加入</button></div></template>
     </el-dialog>
 
     <el-dialog :model-value="preview !== null" :title="preview?.name || '文件预览'" width="min(860px, 94vw)" align-center @close="closePreview" @closed="closePreview">
@@ -408,6 +500,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.plaza-row { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:10px 0 }
+.plaza-row strong { flex:1; overflow-wrap:anywhere }
+.group-summary-right,.heading-actions { flex-wrap:wrap }
 .groups-page{display:block}
 .heading-actions{display:flex;gap:8px}
 .group-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}

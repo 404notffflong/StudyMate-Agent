@@ -18,6 +18,7 @@ const sending = ref(false)
 const stopping = ref(false)
 const agentStatus = ref('')
 const operationError = ref('')
+const allowWrite = ref(false)
 const memoryNotice = ref<{ status: string; message: string } | null>(null)
 const followOutput = ref(true)
 const scroller = ref<HTMLElement | null>(null)
@@ -173,7 +174,7 @@ async function send(text = draft.value) {
   agentStatus.value = `正在保存消息并调用 ${selectedModelName.value}`
   await scrollBottom(true)
   try {
-    const { data } = await api.post('/agent/chat/jobs', { text: value, attachmentIds }, { timeout: 30000 })
+    const { data } = await api.post('/agent/chat/jobs', { text: value, attachmentIds, allowWrite: allowWrite.value }, { timeout: 30000 })
     messages.value = data.history
     attachments.value = []
     rememberJob(data.id)
@@ -201,14 +202,14 @@ async function pollJob(id: string) {
   try {
     const { data } = await api.get(`/agent/chat/jobs/${id}`, { timeout: 15000 }) as { data: ChatJob }
     if (activeJobId.value !== id) return
-    if (data.reply && data.status === 'RUNNING') agentStatus.value = '回复已生成，正在压缩更新长期记忆'
+    if (data.reply && data.status === 'RUNNING') agentStatus.value = '正在完成回复'
     if (data.status === 'RUNNING') {
       pollTimer = window.setTimeout(() => void pollJob(id), 850)
       return
     }
     messages.value = data.history
     if (data.provider && messages.value.length) messages.value[messages.value.length - 1].provider = data.provider
-    memoryNotice.value = data.memoryUpdate || null
+    memoryNotice.value = data.memoryUpdate?.status === 'FAILED' ? data.memoryUpdate : null
     if (data.status === 'FAILED') operationError.value = data.error || '模型调用失败，请检查配置后重试'
     if (data.status === 'STOPPED') ElMessage.info('已停止生成，未完成的回复没有保存')
     forgetJob()
@@ -327,6 +328,7 @@ onBeforeUnmount(() => {
             <span v-if="uploading" class="uploading-label"><el-icon class="is-loading"><Loading /></el-icon>正在上传 {{ uploading }} 个附件…</span>
           </div>
           <textarea ref="composerInput" v-model="draft" rows="1" maxlength="4000" aria-label="输入学习问题" title="Enter 发送，Shift+Enter 换行" placeholder="输入学习问题，或添加图片、PDF、笔记…" @input="resizeComposer" @keydown="onComposerKeydown"></textarea>
+          <el-checkbox v-model="allowWrite" :disabled="sending">允许助手创建我的目标和任务</el-checkbox>
           <div class="composer-toolbar">
             <div class="composer-tools-left">
               <input ref="fileInput" class="file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.md,.csv,.json,.log,.java,.py,.js,.ts,.html,.css,.xml,.yml,.yaml" aria-label="选择聊天附件" @change="chooseFiles" />

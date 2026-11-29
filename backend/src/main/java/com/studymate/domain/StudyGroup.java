@@ -13,6 +13,8 @@ import java.time.LocalDateTime;
 public class StudyGroup {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Boolean publicJoin;
+    private Integer memberLimit;
     private String name;
     private Long ownerId;
     private String inviteCode;
