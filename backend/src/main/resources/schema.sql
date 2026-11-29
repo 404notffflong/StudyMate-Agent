@@ -270,3 +270,6 @@ CREATE TABLE IF NOT EXISTS plan_workflow_steps (
 
 ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS daily_budget_minutes INT NOT NULL DEFAULT 180;
 ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS daily_task_limit INT NOT NULL DEFAULT 5;
+
+ALTER TABLE study_groups ADD COLUMN IF NOT EXISTS public_join BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE study_groups ADD COLUMN IF NOT EXISTS member_limit INT;
