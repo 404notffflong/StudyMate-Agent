@@ -9,7 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 
 type GroupRow = { id: number; name: string; inviteCode: string; role: string; memberCount: number; unreadCount: number; muted: boolean; createdAt?: string }
 type MemberRow = { userId: number; username: string; displayName: string; role: string }
-type RankRow = { userId: number; displayName: string; minutes: number; completed: number; score: number }
+type RankRow = { userId: number; displayName: string; minutes: number }
 type MessageRow = { id: number; userId: number; displayName: string; content: string; createdAt?: string }
 type FileRow = { id: number; fileName: string; mimeType?: string; sizeBytes: number; userId: number; displayName: string; createdAt?: string }
 type Detail = { group: GroupRow; members: MemberRow[]; ranking: RankRow[] }
@@ -72,6 +72,7 @@ let pollTimer: number | undefined
 let selection = 0
 let active = true
 let messageRequest = -1
+let rankingRequest = -1
 let lastRead = 0
 
 const current = computed(() => groups.value.find((item) => item.id === currentId.value) || null)
@@ -136,6 +137,18 @@ async function select(id: number) {
   } catch (error) {
     if (request === selection) ElMessage.error(errorText(error))
   }
+}
+
+async function refreshRanking() {
+  const groupId = currentId.value
+  const request = selection
+  if (!groupId || !detail.value || rankingRequest === request) return
+  rankingRequest = request
+  try {
+    const { data } = await api.get<Detail>('/groups/' + groupId)
+    if (request === selection && detail.value) detail.value.ranking = data.ranking
+  } catch { /* 保留上次成功加载的排行 */ }
+  finally { if (rankingRequest === request) rankingRequest = -1 }
 }
 
 async function loadMessages() {
@@ -323,11 +336,16 @@ async function loadMemberAvatar(groupId: number, userId: number, request: number
   }
 }
 
-watch([messages, rows, tab], () => {
+const visibleAvatarUserIds = computed(() => {
+  const visible = tab.value === 'rank' ? detail.value?.ranking ?? []
+    : tab.value === 'chat' ? messages.value : rows.value
+  return new Set(visible.map(item => item.userId))
+})
+
+watch(visibleAvatarUserIds, userIds => {
   const groupId = currentId.value
-  if (!groupId || tab.value === 'rank') return
-  const visible = tab.value === 'chat' ? messages.value : rows.value
-  for (const userId of new Set(visible.map(item => item.userId))) {
+  if (!groupId) return
+  for (const userId of userIds) {
     void loadMemberAvatar(groupId, userId, selection)
   }
 })
@@ -336,13 +354,12 @@ let checkingVersions = false
 async function refreshVersions() {
   const groupId = currentId.value
   const request = selection
-  if (!groupId || checkingVersions || tab.value === 'rank') return
+  if (!groupId || checkingVersions) return
   checkingVersions = true
   try {
     const { data } = await api.get<Record<number, string>>(`/groups/${groupId}/avatar-versions`)
     if (request !== selection) return
-    const visible = tab.value === 'chat' ? messages.value : rows.value
-    for (const id of new Set(visible.map(row => row.userId))) {
+    for (const id of visibleAvatarUserIds.value) {
       if (id === auth.user?.id || avatarVersions[id] === data[id]) continue
       requestedAvatars.delete(id)
       const old = memberAvatars.value.get(id)
@@ -368,6 +385,7 @@ onMounted(async () => {
   await loadGroups()
   if (active) pollTimer = window.setInterval(() => {
     if (!document.hidden) void refreshVersions()
+    if (!document.hidden && tab.value === 'rank') void refreshRanking()
     if (!document.hidden && tab.value === 'chat') void loadMessages()
   }, 3000)
 })
@@ -415,13 +433,18 @@ onBeforeUnmount(() => {
 
         <section class="panel group-panel">
           <div v-if="tab === 'rank'" class="rank-list">
+            <h2 class="rank-heading">今日番茄钟专注时长</h2>
             <div v-for="(row, index) in detail.ranking" :key="row.userId" class="rank-row" :class="{ me: row.userId === auth.user?.id }">
               <span class="rank-no">{{ index + 1 }}</span>
-              <span class="rank-name">{{ row.displayName }}<small v-if="row.userId === auth.user?.id">我</small></span>
-              <span class="rank-metric">{{ row.minutes }} 分钟</span>
-              <span class="rank-metric">{{ row.completed }} 项完成</span>
-              <button v-if="current.role === 'LEADER' && row.userId !== auth.user?.id" class="text-button" @click="changeMembership(row)">移除</button>
-              <b class="rank-score">{{ row.score }}</b>
+              <div class="rank-member">
+                <span class="rank-avatar" aria-hidden="true">
+                  <img v-if="avatarFor(row.userId)" :src="avatarFor(row.userId)" alt="" />
+                  <UserFilled v-else />
+                </span>
+                <span class="rank-name">{{ row.displayName }}<small v-if="row.userId === auth.user?.id">我</small></span>
+              </div>
+              <b class="rank-duration">{{ row.minutes }} 分钟</b>
+              <button v-if="current.role === 'LEADER' && row.userId !== auth.user?.id" class="text-button rank-remove" @click="changeMembership(row)">移除</button>
             </div>
             <div v-if="!detail.ranking.length" class="empty-state">暂无排行数据</div>
           </div>
@@ -524,20 +547,22 @@ onBeforeUnmount(() => {
 .group-tabs button{padding:8px 16px;border:0;border-radius:9px;color:var(--text-secondary);background:transparent;font-size:13px}
 .group-tabs button.active{color:var(--accent-strong);background:var(--accent-soft);font-weight:600}
 .group-panel{padding:14px 18px}
-.rank-row{display:flex;align-items:center;gap:14px;padding:11px 4px;border-top:1px solid var(--line)}
-.rank-row:first-child{border-top:0}
+.rank-heading{margin:0 0 10px;padding-inline:8px;color:var(--text-secondary);font-size:13px;font-weight:600}
+.rank-row{border-top:1px solid var(--line)}
+.rank-heading+.rank-row{border-top:0}
 .rank-row.me{background:var(--accent-soft);border-radius:8px}
-.rank-no{width:24px;flex:0 0 auto;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
-.rank-name{flex:1;min-width:0;color:var(--ink);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank-no{color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
+.rank-member{display:flex;align-items:center;gap:8px;min-width:0}
+.rank-name{min-width:0;color:var(--ink);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rank-name small{margin-left:6px;color:var(--accent);font-size:11px}
-.rank-metric{color:var(--muted);font-size:12px;white-space:nowrap}
-.rank-score{width:48px;text-align:right;color:var(--accent);font-size:15px;font-variant-numeric:tabular-nums}
+.rank-duration{text-align:right;font-size:14px;white-space:nowrap}
+.rank-remove{justify-self:end;white-space:nowrap}
 .group-chat-list{height:320px;overflow-y:auto;padding:4px 2px 10px}
 .group-chat-row{display:flex;gap:9px;align-items:flex-start;margin-bottom:12px}
 .group-chat-row.mine{flex-direction:row-reverse}
-.group-chat-avatar img,.file-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
-.group-chat-avatar svg,.file-avatar svg{width:60%;height:60%}
-.group-chat-avatar{width:30px;height:30px;flex:0 0 auto;display:grid;place-items:center;border-radius:50%;color:var(--accent-strong);background:var(--accent-soft);font-size:13px;font-weight:600}
+.rank-avatar img,.group-chat-avatar img,.file-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.rank-avatar svg,.group-chat-avatar svg,.file-avatar svg{width:60%;height:60%}
+.rank-avatar,.group-chat-avatar{width:30px;height:30px;flex:0 0 auto;display:grid;place-items:center;border-radius:50%;color:var(--accent-strong);background:var(--accent-soft);font-size:13px;font-weight:600}
 .group-chat-body{min-width:0;max-width:76%;display:flex;flex-direction:column}
 .group-chat-row.mine .group-chat-body{align-items:flex-end}
 .group-chat-meta{display:flex;gap:8px;align-items:center;margin-bottom:4px;color:var(--muted);font-size:11px}
@@ -562,5 +587,5 @@ onBeforeUnmount(() => {
 .group-form-label input{height:40px;padding:0 11px;border:1px solid var(--line);border-radius:9px;outline:0;color:var(--ink);background:var(--surface);font:inherit;font-size:14px}
 .group-form-label input:focus{border-color:var(--accent)}
 .dialog-actions{display:flex;justify-content:flex-end;gap:8px}
-@media(max-width:600px){.group-summary{padding:13px}.rank-metric{display:none}.group-chat-list{height:260px}.file-meta{display:none}.heading-actions{flex-direction:column}}
+@media(max-width:600px){.group-summary{padding:13px}.group-chat-list{height:260px}.file-meta{display:none}.heading-actions{flex-direction:column}}
 </style>

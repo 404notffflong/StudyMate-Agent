@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS study_plans (
 );
 CREATE TABLE IF NOT EXISTS study_tasks (
     checked_steps TEXT,
+    step_settings TEXT,
     completed_on DATE,
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id BIGINT NOT NULL,

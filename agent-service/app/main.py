@@ -253,6 +253,8 @@ def call_deepseek(
             "生成调整计划时保留未完成事项，尊重原目标，不要虚构学习记录。必须给出可衡量的任务产出。"
         )
     system_text += (
+        "estimatedMinutes 只用于系统排程。学习者可见的 summary、stages 以及任务 title、description、stage "
+        "不要写预计学习时长、分钟、小时或具体时段。按日期、学习内容和预期产出组织计划。"
         "任务描述请用①②③列出可单独勾选的具体动作。"
         "若目标含 learnerFeedback，请结合本轮反馈和 recentConversation 调整之后的安排。"
         "已过去、已开始、有勾选进度、已有用时或已完成的任务由系统保留，"
@@ -734,6 +736,7 @@ def schedule_preview(request: ChatRequest) -> ScheduleAdvice:
         "只修改 editable=true 的已有任务，只改日期和预计时长，不创建任务。"
         "结合所有目标、截止日期和每日总量，优先保留用户指定的目标，按日期检查调整后的总量。"
         "只输出 JSON：moves 数组，每项 taskId、date(YYYY-MM-DD)、minutes；summary 一句中文。"
+        "summary 只说明任务和日期的变动，不写预计学习时长或具体时段。"
         "todayLimit 为用户明确给出的今天总时长（分钟），没有则 null。没有可行改动时 moves 为空并解释。"
     )
     raw = deepseek_text([{"role": "system", "content": instruction},
@@ -763,6 +766,8 @@ def chat(request: ChatRequest) -> dict[str, Any]:
         "列出其中 status 不是 DONE 的任务标题，按日期或阶段整理成简短清单，"
         "并可补一句下一步建议；不要声称只能看到统计数字或看不到任务清单，也不要让用户自己去翻任务页。"
         "回答简洁，先直接给答案，再补充建议，避免长篇解释自己知道什么、不知道什么。"
+        "生成、修改或复述学习计划时，按日期、阶段和任务产出组织内容，不在回复、目标标题或任务标题中写"
+        "预计学习时长（分钟或小时）或具体时段。排程数值仅供系统内部使用。"
     )}]
     if long_term_memory:
         messages.append({"role": "system", "content": (

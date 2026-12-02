@@ -43,14 +43,13 @@ public class GroupController {
     private final GroupMemberStateMapper states;
     private final UserMapper users;
     private final StudyRecordMapper records;
-    private final StudyTaskMapper tasks;
     private final SecureRandom random = new SecureRandom();
     private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     public GroupController(StudyGroupMapper groups, GroupMemberMapper members,
                            GroupMessageMapper messages, GroupFileMapper files,
                            GroupMemberStateMapper states,
-                           UserMapper users, StudyRecordMapper records, StudyTaskMapper tasks) {
+                           UserMapper users, StudyRecordMapper records) {
         this.groups = groups;
         this.members = members;
         this.messages = messages;
@@ -58,7 +57,6 @@ public class GroupController {
         this.states = states;
         this.users = users;
         this.records = records;
-        this.tasks = tasks;
     }
 
     public record CreateGroupRequest(@NotBlank @Size(max = 120) String name, Boolean publicJoin, @Min(2) @Max(500) Integer memberLimit) {}
@@ -68,7 +66,7 @@ public class GroupController {
     public record MuteRequest(@NotNull Boolean muted) {}
     public record GroupView(Long id, String name, String inviteCode, String role, int memberCount, int unreadCount, boolean muted, Object createdAt) {}
     public record MemberView(Long userId, String username, String displayName, String role, Object joinedAt) {}
-    public record RankRow(Long userId, String displayName, int minutes, int completed, int score) {}
+    public record RankRow(Long userId, String displayName, int minutes) {}
     public record MessageView(Long id, Long userId, String displayName, String content, Object createdAt) {}
     public record FileView(Long id, String fileName, String mimeType, long sizeBytes, Long userId, String displayName, Object createdAt) {}
     public record GroupDetail(GroupView group, List<MemberView> members, List<RankRow> ranking) {}
@@ -390,20 +388,13 @@ public class GroupController {
     private List<RankRow> ranking(List<GroupMember> rows, Map<Long, UserAccount> userMap) {
         List<Long> ids = rows.stream().map(GroupMember::getUserId).distinct().toList();
         Map<Long, Integer> minutes = new HashMap<>();
-        Map<Long, Integer> completed = new HashMap<>();
-        for (StudyRecord record : records.selectList(Wrappers.<StudyRecord>lambdaQuery()
-                .in(StudyRecord::getUserId, ids))) {
-            minutes.merge(record.getUserId(), safe(record.getDurationMinutes()), Integer::sum);
+        for (StudyRecord record : records.todayPomodoroRecords(ids)) {
+            minutes.merge(record.getUserId(), record.getDurationMinutes(), Integer::sum);
         }
-        for (StudyTask task : tasks.selectList(Wrappers.<StudyTask>lambdaQuery()
-                .in(StudyTask::getUserId, ids).eq(StudyTask::getStatus, "DONE"))) {
-            completed.merge(task.getUserId(), 1, Integer::sum);
-        }
-        return ids.stream().map(uid -> {
-            int mins = minutes.getOrDefault(uid, 0);
-            int done = completed.getOrDefault(uid, 0);
-            return new RankRow(uid, displayName(userMap.get(uid), uid), mins, done, mins + done * 30);
-        }).sorted(Comparator.comparingInt(RankRow::score).reversed()).toList();
+        return ids.stream()
+                .map(uid -> new RankRow(uid, displayName(userMap.get(uid), uid), minutes.getOrDefault(uid, 0)))
+                .sorted(Comparator.comparingInt(RankRow::minutes).reversed().thenComparing(RankRow::userId))
+                .toList();
     }
 
     private FileView fileView(GroupFile row, Map<Long, UserAccount> userMap) {
@@ -482,10 +473,6 @@ public class GroupController {
 
     private long userId(Authentication auth) {
         return (Long) auth.getPrincipal();
-    }
-
-    private int safe(Integer value) {
-        return value == null ? 0 : value;
     }
 
     private ResponseStatusException badRequest(String message) {

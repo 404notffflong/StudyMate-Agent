@@ -139,6 +139,15 @@ public class ChatAttachmentService {
         return rows.getFirst();
     }
 
+    public List<StoredAttachment> payloadsForMessage(long userId, long messageId) {
+        return jdbc.query("""
+                SELECT id, user_id, message_id, file_name, mime_type, file_data, text_content
+                FROM chat_attachments WHERE user_id = ? AND message_id = ? ORDER BY id
+                """, (rs, row) -> new StoredAttachment(rs.getLong("id"), rs.getLong("user_id"),
+                rs.getLong("message_id"), rs.getString("file_name"), rs.getString("mime_type"),
+                rs.getBytes("file_data"), rs.getString("text_content")), userId, messageId);
+    }
+
     public void deleteUnlinked(long userId, long id) {
         if (jdbc.update("DELETE FROM chat_attachments WHERE id = ? AND user_id = ? AND message_id IS NULL", id, userId) == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "附件已发送或不存在，不能单独移除。");

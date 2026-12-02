@@ -7,6 +7,9 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -32,6 +35,8 @@ public class StudyTask {
     private String status;
     private LocalDateTime createdAt;
     private String checkedSteps;
+    @JsonIgnore
+    private String stepSettings;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate completedOn;
 
@@ -40,7 +45,20 @@ public class StudyTask {
         else if (!"DONE".equals(previousStatus)) completedOn = today;
     }
 
-    public record Step(String key, String text, boolean done) {}
+    public record Step(String key, String text, boolean done, Integer pomodoroMinutes) {}
+    private record StepSettings(String text, int pomodoroMinutes) {}
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final TypeReference<Map<String, StepSettings>> STEP_SETTINGS = new TypeReference<>() {};
+
+    private Map<String, StepSettings> readStepSettings() {
+        return stepSettings == null || stepSettings.isBlank() ? Map.of() : JSON.readValue(stepSettings, STEP_SETTINGS);
+    }
+
+    public void updateStepSettings(String key, String text, int minutes) {
+        Map<String, StepSettings> settings = new HashMap<>(readStepSettings());
+        settings.put(key, new StepSettings(text, minutes));
+        stepSettings = JSON.writeValueAsString(settings);
+    }
 
     public List<Step> getChecklist() {
         String body = Objects.toString(description, "").split("产出[：:]", 2)[0].trim();
@@ -56,12 +74,15 @@ public class StudyTask {
         if (labels.isEmpty()) labels = List.of(title);
         Set<String> checked = new HashSet<>(Arrays.asList(Objects.toString(checkedSteps, "").split(",")));
         Map<String, Integer> occurrences = new HashMap<>();
+        var settings = readStepSettings();
         List<Step> result = new ArrayList<>();
         for (String label : labels) {
             int occurrence = occurrences.merge(label, 1, Integer::sum);
             String key = UUID.nameUUIDFromBytes((label + "\n" + occurrence).getBytes(StandardCharsets.UTF_8)).toString();
             boolean done = "DONE".equals(status) || checked.contains(String.valueOf(result.size()));
-            result.add(new Step(key, label, done));
+            StepSettings saved = settings.get(key);
+            result.add(new Step(key, saved == null ? label : saved.text(), done,
+                    saved == null ? null : saved.pomodoroMinutes()));
         }
         return result;
     }

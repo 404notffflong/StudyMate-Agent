@@ -334,6 +334,21 @@ public class StudyMateController {
         return task;
     }
 
+    @PutMapping("/tasks/{id}/checklist/{key}")
+    @Transactional
+    public StudyTask updateStepSettings(Authentication auth, @PathVariable Long id, @PathVariable String key,
+                                        @Valid @RequestBody StepSettingsRequest request) {
+        Long uid = userId(auth);
+        StudyTask task = tasks.selectOne(Wrappers.<StudyTask>lambdaQuery()
+                .eq(StudyTask::getId, id).eq(StudyTask::getUserId, uid).last("FOR UPDATE"));
+        if (task == null || !activePlanIds(uid).contains(task.getPlanId())) throw notFound("找不到当前任务");
+        if (task.getChecklist().stream().noneMatch(step -> step.key().equals(key)))
+            throw badRequest("步骤已经修改，请刷新后再试");
+        task.updateStepSettings(key, request.text().trim(), request.pomodoroMinutes());
+        tasks.updateById(task);
+        return task;
+    }
+
     @PutMapping("/tasks/{id}/status")
     @Transactional
     public StudyTask updateTaskStatus(Authentication auth, @PathVariable Long id,
@@ -377,6 +392,14 @@ public class StudyMateController {
         if ("TODO".equals(task.getStatus())) task.setStatus("IN_PROGRESS");
         tasks.updateById(task);
         return record;
+    }
+
+    public record PomodoroStats(int count, int minutes) {}
+
+    @GetMapping("/study-records/pomodoro/today")
+    public PomodoroStats todayPomodoro(Authentication auth) {
+        List<StudyRecord> today = records.todayPomodoroRecords(List.of(userId(auth)));
+        return new PomodoroStats(today.size(), today.stream().mapToInt(StudyRecord::getDurationMinutes).sum());
     }
 
     @GetMapping("/study-records")
@@ -431,8 +454,10 @@ public class StudyMateController {
     }
 
     @DeleteMapping("/agent/chat/messages/{id}")
+    @Transactional
     public Map<String, String> deleteChatMessage(Authentication auth, @PathVariable long id) {
         long uid = userId(auth);
+        lockChat(uid);
         ChatMessage message = messages.selectById(id);
         if (message == null || !message.getUserId().equals(uid)) throw notFound("聊天消息不存在或不属于当前账号");
         messages.deleteById(id);
@@ -440,8 +465,10 @@ public class StudyMateController {
     }
 
     @DeleteMapping("/agent/chat")
+    @Transactional
     public Map<String, String> clearChatHistory(Authentication auth) {
         long uid = userId(auth);
+        lockChat(uid);
         messages.delete(Wrappers.<ChatMessage>lambdaQuery().eq(ChatMessage::getUserId, uid));
         return Map.of("message", "只删除了聊天记录，AI 长期记忆仍然保留");
     }
@@ -471,18 +498,47 @@ public class StudyMateController {
 
     @PostMapping("/agent/chat/jobs")
     public ChatJobView startChatJob(Authentication auth, @Valid @RequestBody ChatRequest request) {
-        long uid = userId(auth);
+        return queueChat(userId(auth), request.text(), request.attachmentIds(), null);
+    }
+
+    @PostMapping("/agent/chat/messages/{id}/edit")
+    public ChatJobView editChatMessage(Authentication auth, @PathVariable long id,
+                                       @Valid @RequestBody ChatEditRequest request) {
+        return queueChat(userId(auth), request.text(), null, id);
+    }
+
+    private void lockChat(Long uid) {
+        lockSchedule(uid);
+        if (chatJobs.values().stream().anyMatch(job -> job.userId == uid && "RUNNING".equals(job.status))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请等待回复结束或先停止生成。");
+        }
+    }
+
+    private ChatJobView queueChat(long uid, String text, List<Long> attachmentIds, Long editedId) {
         long cutoff = System.currentTimeMillis() - 3_600_000L;
         chatJobs.entrySet().removeIf(entry -> entry.getValue().createdAt < cutoff
                 && !"RUNNING".equals(entry.getValue().status));
-        PreparedChat prepared = prepareChat(uid, request, message -> {});
         ChatJob job = new ChatJob(UUID.randomUUID().toString(), uid);
-        job.history = chatHistory(uid);
-        chatJobs.put(job.id, job);
-        job.upstream = agent.chatAsync(prepared.text(), prepared.history(), prepared.context(),
-                prepared.modelConfig(), attachments.payloads(prepared.attachments()));
-        job.upstream.whenComplete((result, error) ->
-                Thread.startVirtualThread(() -> finishChatJob(job, prepared, result, error)));
+        PreparedChat prepared;
+        try {
+            prepared = transactions.execute(status -> {
+                PreparedChat input = prepareChat(uid, text, attachmentIds, editedId, message -> {});
+                job.history = chatHistory(uid);
+                chatJobs.put(job.id, job);
+                return input;
+            });
+        } catch (RuntimeException error) {
+            chatJobs.remove(job.id);
+            throw error;
+        }
+        try {
+            job.upstream = agent.chatAsync(prepared.text(), prepared.history(), prepared.context(),
+                    prepared.modelConfig(), attachments.payloads(prepared.attachments()));
+            job.upstream.whenComplete((result, error) ->
+                    Thread.startVirtualThread(() -> finishChatJob(job, prepared, result, error)));
+        } catch (RuntimeException error) {
+            finishChatJob(job, prepared, null, error);
+        }
         return jobView(job);
     }
 
@@ -500,15 +556,14 @@ public class StudyMateController {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "回复已经生成并保存，当前正在整理记忆，不能再停止。");
             }
             job.stopRequested = true;
-            job.status = "STOPPED";
             if (job.upstream != null) job.upstream.cancel(true);
-            job.history = chatHistory(job.userId);
+            job.status = "STOPPED";
             return jobView(job);
         }
     }
 
     private ChatReply chatForUser(Long uid, ChatRequest request, Consumer<String> progress) {
-        PreparedChat prepared = prepareChat(uid, request, progress);
+        PreparedChat prepared = prepareChat(uid, request.text(), request.attachmentIds(), null, progress);
         Map<String, Object> result = awaitResult(agent.chatAsync(prepared.text(), prepared.history(),
                 prepared.context(), prepared.modelConfig(), attachments.payloads(prepared.attachments())));
         ChatReply saved = saveAssistant(uid, prepared, result, progress);
@@ -517,10 +572,20 @@ public class StudyMateController {
         return new ChatReply(saved.reply(), saved.provider(), chatHistory(uid), memoryUpdate);
     }
 
-    private PreparedChat prepareChat(Long uid, ChatRequest request, Consumer<String> progress) {
+    private PreparedChat prepareChat(Long uid, String input, List<Long> attachmentIds, Long editedId,
+                                     Consumer<String> progress) {
         long started = System.nanoTime();
-        String text = request.text() == null ? "" : request.text().trim();
-        List<StoredAttachment> selectedAttachments = attachments.ownedUnlinked(uid, request.attachmentIds());
+        lockChat(uid);
+        ChatMessage edited = null;
+        if (editedId != null) {
+            edited = messages.selectOne(Wrappers.<ChatMessage>lambdaQuery().eq(ChatMessage::getUserId, uid)
+                    .eq(ChatMessage::getRole, "user").orderByDesc(ChatMessage::getId).last("LIMIT 1"));
+            if (edited == null || !editedId.equals(edited.getId()))
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "只能编辑自己最新发送的一条消息。");
+        }
+        String text = input == null ? "" : input.trim();
+        List<StoredAttachment> selectedAttachments = editedId == null
+                ? attachments.ownedUnlinked(uid, attachmentIds) : attachments.payloadsForMessage(uid, editedId);
         if (text.isBlank() && selectedAttachments.isEmpty()) throw badRequest("请输入内容或选择至少一个附件。");
         if (text.isBlank()) text = "请阅读我发送的附件，并结合学习上下文提供帮助。";
         progress.accept("正在整理你的目标、任务、长期记忆和最近学习记录");
@@ -534,12 +599,21 @@ public class StudyMateController {
             conversations.insert(conversation);
         }
         List<ChatMessage> recent = messages.selectList(Wrappers.<ChatMessage>lambdaQuery()
-                .eq(ChatMessage::getUserId, uid).orderByDesc(ChatMessage::getId).last("LIMIT 10"));
+                .eq(ChatMessage::getUserId, uid).lt(editedId != null, ChatMessage::getId, editedId)
+                .orderByDesc(ChatMessage::getId).last("LIMIT 10"));
         Collections.reverse(recent);
         List<Map<String, String>> history = recent.stream()
                 .map(m -> Map.of("role", m.getRole(), "content", m.getContent())).toList();
-        ChatMessage userMessage = addMessage(uid, conversation.getId(), "user", text);
-        attachments.linkToMessage(uid, userMessage.getId(), selectedAttachments);
+        if (edited == null) {
+            ChatMessage userMessage = addMessage(uid, conversation.getId(), "user", text);
+            attachments.linkToMessage(uid, userMessage.getId(), selectedAttachments);
+        } else {
+            edited.setContent(text);
+            messages.updateById(edited);
+            messages.delete(Wrappers.<ChatMessage>lambdaQuery()
+                    .eq(ChatMessage::getUserId, uid).eq(ChatMessage::getConversationId, conversation.getId())
+                    .eq(ChatMessage::getRole, "assistant").gt(ChatMessage::getId, editedId));
+        }
         List<StudyTask> currentTasks = activeTasks(uid, null);
         int completed = (int) currentTasks.stream().filter(t -> "DONE".equals(t.getStatus())).count();
         List<StudyGoal> userGoals = goals.selectList(Wrappers.<StudyGoal>lambdaQuery()
@@ -571,7 +645,7 @@ public class StudyMateController {
                     return item;
                 }).toList();
         Map<String, Object> context = new LinkedHashMap<>();
-        context.put("allowWrite", Boolean.TRUE.equals(request.allowWrite()));
+        context.put("allowWrite", true);
         context.put("today", LocalDate.now().toString());
         context.put("openTasks", currentTasks.size() - completed);
         context.put("completedTasks", completed);
@@ -682,9 +756,9 @@ public class StudyMateController {
             if (error != null) {
                 synchronized (job) {
                     if (job.stopRequested || "STOPPED".equals(job.status)) return;
-                    job.status = "FAILED";
                     job.error = failureReason(error);
                     job.history = chatHistory(job.userId);
+                    job.status = "FAILED";
                 }
                 return;
             }
@@ -704,9 +778,9 @@ public class StudyMateController {
             }
         } catch (Exception ex) {
             synchronized (job) {
-                job.status = "FAILED";
                 job.error = failureReason(ex);
                 job.history = chatHistory(job.userId);
+                job.status = "FAILED";
             }
         }
     }

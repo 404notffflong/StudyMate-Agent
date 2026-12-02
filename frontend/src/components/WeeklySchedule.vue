@@ -35,14 +35,6 @@ watch([dates, reload], async ([week], _, onCleanup) => {
     if (!controller.signal.aborted) loading.value = false
   }
 }, { immediate: true })
-function durationText(minutes: number) {
-  if (!minutes) return ''
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  if (h && m) return `${h}h ${m}m`
-  if (h) return `${h}h`
-  return `${m}m`
-}
 </script>
 <template>
   <section class="panel calendar" aria-label="全部目标周视图">
@@ -54,12 +46,12 @@ function durationText(minutes: number) {
     <p v-else-if="error" role="alert">{{ error }} <button @click="reload++">重试</button></p>
     <template v-else>
       <p v-if="!tasks.length">本周没有安排任务。</p>
-      <div class="week-view"><div class="week-row">
+      <div class="week-view" role="region" aria-label="本周任务" tabindex="0"><div class="week-row">
         <div v-for="(day,index) in dates" :key="day" class="week-cell" :class="{today: day===todayKey}">
           <div class="week-date">{{ ['周一','周二','周三','周四','周五','周六','周日'][index] }} · {{ day.slice(5) }}</div>
           <div class="week-tasks">
             <div v-for="task in tasks.filter(t => t.taskDate===day)" :key="task.id" class="week-task" :class="['dopa-'+taskColors.get(task.id), {done:task.status==='DONE'}]">
-              <strong>{{ task.title }}</strong><small>{{ names.get(task.goalId) || '学习目标 '+task.goalId }} · {{ durationText(task.estimatedMinutes) }}</small>
+              <strong>{{ task.title }}</strong><small>{{ names.get(task.goalId) || '学习目标 '+task.goalId }}</small>
             </div>
           </div>
         </div>
@@ -68,14 +60,13 @@ function durationText(minutes: number) {
   </section>
 </template>
 <style scoped>
-.calendar{padding:clamp(16px,2.4vw,32px);min-width:0}
+.calendar{display:flex;flex-direction:column;width:100%;height:528px;min-width:0;padding:clamp(16px,2.4vw,32px)}
 .calendar header,.calendar nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.calendar header{justify-content:space-between;margin-bottom:18px}
+.calendar header{flex:none;justify-content:space-between;margin-bottom:18px}
 .calendar h2{font-size:18px}
 .calendar button{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
-.week-view{overflow-x:auto}
+.week-view{min-height:0;margin-top:4px;padding:1px;overflow:auto}
 .week-row{min-width:680px}
-.week-view{margin-top:4px}
 .week-head{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-bottom:8px}
 .week-head span{text-align:center;color:var(--muted);font-size:12px;font-weight:500}
 .week-row{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-bottom:8px}

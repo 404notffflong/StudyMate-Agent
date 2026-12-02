@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import { ArrowRight } from '@element-plus/icons-vue'
-import type { Goal, Task } from '@/api'
+import { api, type Goal, type Task } from '@/api'
 import { canFocus, usePomodoro } from '@/composables/usePomodoro'
 
 const props = withDefaults(defineProps<{ tasks?: Task[]; goals?: Goal[]; compact?: boolean }>(), {
   tasks: () => [], goals: () => [], compact: false,
 })
 const {
-  state, total, progress, clock,
+  state, total, progress, clock, finishedSignal,
   startFor, setDefaultTask, onSettingsChange,
 } = usePomodoro()
 
@@ -18,6 +18,19 @@ const next = computed(() => current.value || openTasks.value[0])
 const nextGoal = computed(() => props.goals.find(goal => goal.id === next.value?.goalId)?.title)
 const displayClock = computed(() => current.value && state.value.mode === 'focus' ? clock.value : `${state.value.focusMin}:00`)
 const settingsOpen = ref(false)
+const stats = ref<{ count: number; minutes: number }>()
+let statsRequest = 0
+async function loadStats() {
+  const request = ++statsRequest
+  try {
+    const { data } = await api.get<{ count: number; minutes: number }>('/study-records/pomodoro/today')
+    if (request === statsRequest) stats.value = data
+  } catch {
+    if (request === statsRequest) stats.value = undefined
+  }
+}
+onMounted(loadStats)
+watch(finishedSignal, loadStats)
 const settingsId = useId()
 watch(() => props.tasks, setDefaultTask, { immediate: true })
 watch(() => state.value.running, running => { if (running) settingsOpen.value = false })
@@ -44,8 +57,8 @@ function openFocus(event: MouseEvent) {
       <div v-if="next" class="pm-active" :title="[nextGoal,next.title].filter(Boolean).join(' · ')"><span>{{ nextGoal || '关联任务' }}</span><strong>{{ next.title }}</strong></div>
       <p v-else class="pm-active">今天没有待专注的任务</p>
       <div class="pm-stats">
-        <span>今日 <b>{{ state.count }}</b> 个番茄</span>
-        <span>累计专注 <b>{{ state.minutes }}</b> 分钟</span>
+        <span>今日 <b>{{ stats?.count ?? '—' }}</b> 个番茄</span>
+        <span>累计专注 <b>{{ stats?.minutes ?? '—' }}</b> 分钟</span>
       </div>
       <div v-if="next" class="pm-settings-group">
         <button type="button" class="pm-settings-toggle" :aria-expanded="settingsOpen" :aria-controls="settingsId" :disabled="state.running" @click="settingsOpen = !settingsOpen">

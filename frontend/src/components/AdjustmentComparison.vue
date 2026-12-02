@@ -54,14 +54,14 @@ const canApply = computed(() => !props.busy && (removed.value.length + adopted.v
           <div>
             <label v-for="task in day.old" :key="task.id">
               <input v-model="kept" type="checkbox" :value="task.id" :disabled="busy" :aria-label="'保留 '+task.title">
-              <span>{{ task.title }} <small>{{ task.estimatedMinutes }} 分钟</small></span>
+              <span>{{ task.title }}</span>
             </label>
             <span v-if="!day.old.length" class="empty">—</span>
           </div>
           <div>
             <label v-for="task in day.fresh" :key="task.index">
               <input v-model="adopted" type="checkbox" :value="task.index" :disabled="busy" :aria-label="'采用 '+task.title">
-              <span>{{ task.title }} <small>{{ task.estimatedMinutes }} 分钟</small></span>
+              <span>{{ task.title }}</span>
             </label>
             <span v-if="!day.fresh.length" class="empty">—</span>
           </div>

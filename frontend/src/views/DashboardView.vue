@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RoundCheck from '@/components/RoundCheck.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -38,21 +39,23 @@ const greeting = computed(() => {
 const weekday = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(today)
 const focusGoal = computed(() => goals.value.find((item) => item.status === 'ACTIVE') || goals.value[0])
 const pendingTasks = computed(() => tasks.value.filter((item) => item.status === 'TODO' || item.status === 'IN_PROGRESS'))
-const todayMinutes = computed(() => tasks.value.reduce((sum, item) => sum + (item.estimatedMinutes || 0), 0))
 const focusProgress = computed(() => overview.value?.todayTasks
   ? Math.round(overview.value.todayCompleted / overview.value.todayTasks * 100) : 0)
+const displayedStats = ref({
+  progress: 0, completed: 0, total: 0, weekMinutes: 0, completionRate: 0, streak: 0,
+})
 
 const heroTitle = computed(() => {
-  if (tasks.value.length) return `今天 ${tasks.value.length} 项任务，预计 ${todayMinutes.value} 分钟`
+  if (tasks.value.length) return `今天有 ${tasks.value.length} 项任务`
   if (focusGoal.value) return `继续推进「${focusGoal.value.title}」`
   return '先为自己设定一个学习方向'
 })
 
 const statCards = computed(() => [
-  { label: '今日任务', value: `${overview.value?.todayCompleted ?? 0}/${overview.value?.todayTasks ?? 0}`, icon: CircleCheck, tone: 'violet' },
-  { label: '本周学习', value: hours(overview.value?.weekStudyMinutes || 0), unit: '小时', icon: Clock, tone: 'blue' },
-  { label: '任务完成率', value: String(overview.value?.completionRate ?? 0), unit: '%', icon: TrendCharts, tone: 'mint' },
-  { label: '连续打卡', value: String(streakDays.value), unit: '天', icon: Trophy, tone: 'pink' },
+  { label: '今日任务', value: `${Math.round(displayedStats.value.completed)}/${Math.round(displayedStats.value.total)}`, icon: CircleCheck, tone: 'violet' },
+  { label: '本周学习', value: hours(displayedStats.value.weekMinutes), unit: '小时', icon: Clock, tone: 'blue' },
+  { label: '任务完成率', value: Math.round(displayedStats.value.completionRate), unit: '%', icon: TrendCharts, tone: 'mint' },
+  { label: '连续打卡', value: Math.round(displayedStats.value.streak), unit: '天', icon: Trophy, tone: 'pink' },
 ])
 
 const quickActions = [
@@ -99,6 +102,39 @@ function streakDaysValue() {
   return count
 }
 const streakDays = computed(streakDaysValue)
+
+watch([
+  focusProgress,
+  () => overview.value?.todayCompleted ?? 0,
+  () => overview.value?.todayTasks ?? 0,
+  () => overview.value?.weekStudyMinutes ?? 0,
+  () => overview.value?.completionRate ?? 0,
+  streakDays,
+], ([progress, completed, total, weekMinutes, completionRate, streak], _, onCleanup) => {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    displayedStats.value = { progress, completed, total, weekMinutes, completionRate, streak }
+    return
+  }
+  const previous = displayedStats.value
+  const started = performance.now()
+  let frame: number
+  const animate = (now: number) => {
+    const ratio = Math.min(1, Math.max(0, (now - started) / 650))
+    const easing = 1 - (1 - ratio) ** 3
+    const interpolate = (from: number, to: number) => from + (to - from) * easing
+    displayedStats.value = {
+      progress: interpolate(previous.progress, progress),
+      completed: interpolate(previous.completed, completed),
+      total: interpolate(previous.total, total),
+      weekMinutes: interpolate(previous.weekMinutes, weekMinutes),
+      completionRate: interpolate(previous.completionRate, completionRate),
+      streak: interpolate(previous.streak, streak),
+    }
+    if (ratio < 1) frame = requestAnimationFrame(animate)
+  }
+  frame = requestAnimationFrame(animate)
+  onCleanup(() => cancelAnimationFrame(frame))
+})
 
 const calendarCells = computed(() => {
   const year = today.getFullYear()
@@ -226,10 +262,10 @@ onMounted(() => {
             <RouterLink v-if="tasks.length" class="day-cover-secondary" to="/plans">学习计划</RouterLink>
           </div>
         </div>
-        <div class="day-progress" :style="{ '--done': focusProgress + '%' }" role="img"
+        <div class="day-progress" :style="{ '--done': displayedStats.progress + '%' }" role="img"
              :aria-label="'今日已完成 ' + (overview?.todayCompleted ?? 0) + ' 项，共 ' + (overview?.todayTasks ?? 0) + ' 项'">
           <div class="day-progress-face">
-            <strong>{{ focusProgress }}<small>%</small></strong>
+            <strong>{{ Math.round(displayedStats.progress) }}<small>%</small></strong>
             <span>今日完成度</span>
           </div>
         </div>
@@ -261,17 +297,14 @@ onMounted(() => {
       <div class="day-column">
         <section class="day-surface day-section">
           <header class="day-section-head">
-            <div><h2>今天的任务</h2><span v-if="tasks.length">预计 {{ todayMinutes }} 分钟</span></div>
+            <div><h2>今天的任务</h2></div>
             <RouterLink class="day-link" to="/tasks">全部任务 <el-icon><ArrowRight /></el-icon></RouterLink>
           </header>
           <div v-if="busy && !overview" class="day-empty">正在读取今天的任务…</div>
           <div v-else-if="tasks.length" class="day-task-list">
             <div v-for="task in tasks.slice(0, 5)" :key="task.id" class="day-task" :class="{ 'task-done': task.status === 'DONE' }">
-              <button class="day-checkbox" type="button" :aria-label="'完成任务：' + task.title" :aria-pressed="task.status === 'DONE'" :disabled="updating !== null" @click="markDone(task)">
-                <el-icon v-if="task.status === 'DONE'"><CircleCheck /></el-icon>
-              </button>
+              <RoundCheck :aria-label="'完成任务：' + task.title" :checked="task.status === 'DONE'" :disabled="updating !== null" @click="markDone(task)" />
               <div class="day-task-copy"><strong>{{ task.title }}</strong><span>{{ goals.find(g => g.id === task.goalId)?.title || task.stage || '学习任务' }}</span></div>
-              <span class="day-task-time"><el-icon><Clock /></el-icon>{{ task.estimatedMinutes }} 分钟</span>
             </div>
             <RouterLink v-if="tasks.length > 5" class="day-link day-extra" to="/tasks">查看剩余 {{ tasks.length - 5 }} 项 <el-icon><ArrowRight /></el-icon></RouterLink>
           </div>
@@ -356,7 +389,7 @@ onMounted(() => {
         <section class="day-surface day-section">
           <header class="day-section-head"><div><h2>重要提醒</h2></div><RouterLink class="day-link" to="/settings">提醒设置 <el-icon><ArrowRight /></el-icon></RouterLink></header>
           <div v-if="focusGoal && goalTimeProgress.daysLeft !== null" class="day-reminder"><el-icon><Bell /></el-icon><span>「{{ focusGoal.title }}」还剩 {{ goalTimeProgress.daysLeft }} 天</span></div>
-          <div v-if="nextTask" class="day-reminder"><el-icon><Clock /></el-icon><span>下一步：{{ nextTask.title }} · {{ nextTask.estimatedMinutes }} 分钟</span></div>
+          <div v-if="nextTask" class="day-reminder"><el-icon><Clock /></el-icon><span>下一步：{{ nextTask.title }}</span></div>
           <div v-if="!focusGoal && !nextTask" class="day-empty">当前没有待处理的提醒。</div>
         </section>
       </aside>
@@ -434,8 +467,6 @@ onMounted(() => {
 #app .day-empty p { margin: 2px 0 0; font-size: 13px !important; }
 .day-task { display: flex; align-items: center; gap: 10px; padding: 11px 8px; margin: 0 -8px; border-top: 1px solid var(--line); border-radius: 8px; transition: background-color .15s ease; }
 .day-task:hover { background: var(--surface-raised); }
-.day-checkbox { width: 22px; height: 22px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--accent); }
-.day-checkbox:hover, .day-checkbox[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
 .day-task-copy { flex: 1; min-width: 0; }
 .day-task-copy strong, .day-task-copy span { display: block; overflow-wrap: anywhere; }
 .day-task-copy strong { color: var(--ink); font-size: 14px; font-weight: 550; }

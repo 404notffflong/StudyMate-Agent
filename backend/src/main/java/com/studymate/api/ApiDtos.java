@@ -22,6 +22,8 @@ public final class ApiDtos {
                               @Size(max = 500) String expectedOutcome) {}
     public record GenerateRequest(@NotNull Long goalId, @Size(max = 1600) String feedback) {}
     public record StepRequest(@NotBlank String key, @NotNull Boolean done) {}
+    public record StepSettingsRequest(@NotBlank @Size(max = 2000) String text,
+                                      @NotNull @Min(1) @Max(120) Integer pomodoroMinutes) {}
     public record TaskStatusRequest(@NotBlank String status, @Min(0) @Max(720) Integer actualMinutes) {}
     public record TaskUpdateRequest(@NotBlank @Size(max = 240) String title,
                                     @Size(max = 2000) String description,
@@ -34,6 +36,7 @@ public final class ApiDtos {
                                 @NotNull @Min(1) @Max(720) Integer durationMinutes,
                                 @Size(max = 1000) String notes) {}
     public record ChatRequest(@Size(max = 4000) String text, List<Long> attachmentIds, Boolean allowWrite) {}
+    public record ChatEditRequest(@Size(max = 4000) String text) {}
     public record PlanTask(String taskDate, String title, String description, String stage,
                            Integer estimatedMinutes, String priority) {}
     public record ScheduleMove(Long taskId, java.time.LocalDate date, int minutes) {}

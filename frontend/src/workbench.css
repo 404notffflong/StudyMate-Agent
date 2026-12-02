@@ -137,7 +137,6 @@ html[data-theme='dark'] {
 #app .app-shell .page-content .goal-card-actions .goal-delete:is(:hover,:focus-visible) {
   color:#963c39;background:#fff0ec;
 }
-#app .app-shell .goal-entry { background:transparent }
 #app .app-shell .day-timer .day-icon {background:#fbe8df}
 #app .app-shell .pomodoro.compact {background:transparent!important}
 @media (prefers-reduced-motion:no-preference) {
@@ -194,10 +193,10 @@ html[data-theme='dark'] #app .app-shell {
 }
 html[data-theme='dark'] #app .app-shell :is(.rail-toggle,.account-trigger-copy strong,.day-cover h2,.day-progress-face strong) { color:var(--ink) !important; }
 html[data-theme='dark'] #app .app-shell :is(.day-cover p,.day-cover-label,.day-progress-face small,.day-progress-face span) { color:var(--text-secondary) !important; }
-html[data-theme='dark'] #app .app-shell :is(.day-progress-face,.day-cover-secondary,.period-switch,.goal-entry:hover) { background:var(--surface-raised); color:var(--ink); }
+html[data-theme='dark'] #app .app-shell :is(.day-progress-face,.day-cover-secondary,.period-switch) { background:var(--surface-raised); color:var(--ink); }
 html[data-theme='dark'] #app .app-shell :is(.rail-toggle,.nav-link,.account-trigger):hover {background:var(--surface-raised)}
 html[data-theme='dark'] #app .app-shell :is(.period-switch button[aria-pressed=true],.entry-actions button,.count) { background:var(--accent-soft); color:var(--ink); }
-html[data-theme='dark'] #app .app-shell :is(.period-switch button,.entry small,.step,.goal-entry strong,.back-link,details) { color:var(--text-secondary); }
+html[data-theme='dark'] #app .app-shell :is(.period-switch button,.entry small,.step,.back-link,details) { color:var(--text-secondary); }
 html[data-theme='dark'] #app .app-shell .goal-state { color:var(--positive); }
 html[data-theme='dark'] #app .app-shell .wall-layer { background:var(--page-bg); }
 

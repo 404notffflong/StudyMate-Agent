@@ -26,7 +26,7 @@ async function select(id:number) {
   requestedPlan.value = id
   detailLoading.value = true
   loadError.value = ''
-  selected.value=null; history.value=[]; input.value=''
+  selected.value=null; history.value=[]; input.value=''; preview.value=null; editor.value=null
   try {
     const [view,chat] = await Promise.all([api.get<PlanView>('/plans/'+id), api.get('/plans/'+id+'/feedback')])
     if (current !== request) return
@@ -119,10 +119,12 @@ function saved(task:Task){
         <button type="button" role="tab" :disabled="busy" :aria-selected="view==='week'" :class="{ active: view==='week' }" @click="view='week'">总周视图</button>
       </div>
 
-    <el-select v-if="plans.length && view==='agenda'" aria-label="选择学习目标" placeholder="选择学习目标"
-      :model-value="requestedPlan" :disabled="busy || loading" style="width:min(240px,100%)" @change="select">
-      <el-option v-for="plan in plans" :key="plan.id" :value="plan.id" :label="goalName(plan.goalId)" />
-    </el-select>
+    <label v-if="plans.length && view==='agenda'" class="plan-goal-picker">
+      <span>学习目标</span>
+      <select :value="requestedPlan" :disabled="busy || loading" @change="select(Number(($event.target as HTMLSelectElement).value))">
+        <option v-for="plan in plans" :key="plan.id" :value="plan.id">{{ goalName(plan.goalId) }}</option>
+      </select>
+    </label>
   </div>
   <WeeklySchedule v-if="view==='week'" :goals="goals" />
   <div v-else-if="loading || detailLoading" class="panel empty-state" role="status">正在读取计划…</div>
@@ -149,7 +151,7 @@ function saved(task:Task){
         <div v-for="[day,items] in days" :key="day" class="agenda-day">
           <div class="date-cell"><strong>{{ day.slice(5).replace('-',' / ') }}</strong><small>{{ day===today ? '今天' : new Date(day+'T12:00').toLocaleDateString('zh-CN',{weekday:'short'}) }}</small></div>
           <div><div v-for="task in items" :key="task.id" class="day-item">
-            <div><strong>{{ task.title }}</strong><small>{{ task.estimatedMinutes }} 分钟 · {{ task.status==='DONE' ? '已完成' : task.status==='IN_PROGRESS' ? '进行中' : task.status==='SKIPPED' ? '已跳过' : '待开始' }}</small></div>
+            <div><strong>{{ task.title }}</strong><small>{{ task.status==='DONE' ? '已完成' : task.status==='IN_PROGRESS' ? '进行中' : task.status==='SKIPPED' ? '已跳过' : '待开始' }}</small></div>
             <button v-if="selected.plan.status==='ACTIVE'" class="small-action" :disabled="busy" :aria-label="'编辑 '+task.title" @click="editor=task">编辑</button>
           </div></div>
         </div>
@@ -173,6 +175,9 @@ function saved(task:Task){
 </template>
 <style scoped>
 .plan-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.plan-tools .view-switch{margin-bottom:0}
+.plan-goal-picker{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;color:var(--text-secondary);font-size:13px}
+.plan-goal-picker span{white-space:nowrap}
+.plan-goal-picker select{width:220px;min-width:0;min-height:40px;padding:7px 10px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink)}
 .workflow-trace { margin:12px 0; color:var(--text-secondary); overflow-wrap:anywhere; }
 .workflow-trace summary { cursor:pointer; }
 .workflow-trace ol { padding-inline-start:1.6em; line-height:1.7; }

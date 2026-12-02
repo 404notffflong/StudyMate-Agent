@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { errorText } from '@/api'
 import { usePomodoro } from '@/composables/usePomodoro'
 import FlipNumber from './FlipNumber.vue'
 
-const { state, clock, fullScreen, focusOrigin, start, pause, end } = usePomodoro()
+const { state, clock, focusView, focusOrigin, start, pause, end, completionPrompt, confirmCompleted } = usePomodoro()
+const fullScreen = computed(() => focusView.value === 'full')
+const expandButton = ref<HTMLButtonElement>()
+const mini = ref<HTMLElement>()
+const miniPosition = ref<{ left: number; top: number } | null>(null)
+const miniStyle = computed(() => miniPosition.value ? {
+  left: miniPosition.value.left + 'px', top: miniPosition.value.top + 'px', right: 'auto', bottom: 'auto',
+} : undefined)
+const drag = ref<{ id: number; offsetX: number; offsetY: number; width: number; height: number } | null>(null)
+const confirming = ref(false)
 const dialog = ref<HTMLDialogElement>()
 const stage = ref<HTMLElement>()
 const shade = ref<HTMLElement>()
@@ -13,6 +24,37 @@ const shown = ref({ clock: clock.value, title: '', running: false })
 const time = computed(() => new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now.value))
 let clockInterval: number | undefined
 let animations: Animation[] = []
+
+function moveMini(left: number, top: number, width: number, height: number) {
+  miniPosition.value = {
+    left: Math.max(0, Math.min(left, document.documentElement.clientWidth - width)),
+    top: Math.max(0, Math.min(top, window.innerHeight - height)),
+  }
+}
+
+function keepMiniInViewport() {
+  if (!mini.value || !miniPosition.value) return
+  const { width, height } = mini.value.getBoundingClientRect()
+  moveMini(miniPosition.value.left, miniPosition.value.top, width, height)
+}
+
+function startDrag(event: PointerEvent) {
+  if (!mini.value || drag.value || event.button !== 0 || (event.target as Element).closest('button')) return
+  const { left, top, width, height } = mini.value.getBoundingClientRect()
+  const handle = event.currentTarget as HTMLElement
+  handle.setPointerCapture(event.pointerId)
+  drag.value = { id: event.pointerId, offsetX: event.clientX - left, offsetY: event.clientY - top, width, height }
+}
+
+function moveDrag(event: PointerEvent) {
+  const current = drag.value
+  if (current?.id !== event.pointerId) return
+  moveMini(event.clientX - current.offsetX, event.clientY - current.offsetY, current.width, current.height)
+}
+
+function stopDrag(event: PointerEvent) {
+  if (drag.value?.id === event.pointerId) drag.value = null
+}
 
 watch([fullScreen, clock, () => state.value.taskTitle, () => state.value.running], () => {
   if (fullScreen.value) shown.value = { clock: clock.value, title: state.value.taskTitle, running: state.value.running }
@@ -70,6 +112,15 @@ function closeDialog() {
   animations = []
 }
 
+async function confirmTask() {
+  const target = completionPrompt.value
+  if (!target || confirming.value) return
+  confirming.value = true
+  try { await confirmCompleted(target) }
+  catch (error) { ElMessage.error(errorText(error)) }
+  finally { confirming.value = false }
+}
+
 async function sync(open: boolean) {
   clearInterval(clockInterval)
   const modal = dialog.value
@@ -86,6 +137,25 @@ async function sync(open: boolean) {
       animations = beginEntrance(reveal.value, stage.value, shade.value)
     }
   } else if (modal.open) {
+    if (focusView.value === 'mini') {
+      keepMiniInViewport()
+      await nextTick()
+      if (focusView.value !== 'mini' || !modal.open) return
+      const bounds = mini.value?.getBoundingClientRect()
+      if (bounds && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const { width, height } = modal.getBoundingClientRect()
+        const shrink = modal.animate([
+          { transform: 'none', opacity: 1 },
+          { transform: `translate(${bounds.left}px, ${bounds.top}px) scale(${bounds.width / width}, ${bounds.height / height})`, opacity: 0 },
+        ], { duration: 280, easing: 'cubic-bezier(.25,.8,.25,1)', fill: 'both' })
+        await shrink.finished.catch(() => {})
+        shrink.cancel()
+        if (fullScreen.value) return
+      }
+      closeDialog()
+      if (focusView.value === 'mini') expandButton.value?.focus()
+      return
+    }
     if (animations.length) {
       const closing = animations
       closing.forEach(animation => { animation.updatePlaybackRate(-1.6); animation.play() })
@@ -95,9 +165,18 @@ async function sync(open: boolean) {
     closeDialog()
   }
 }
-watch(fullScreen, sync)
-onMounted(() => sync(fullScreen.value))
-onUnmounted(() => { clearInterval(clockInterval); closeDialog() })
+watch(fullScreen, sync, { flush: 'post' })
+watch(focusView, view => { if (view !== 'mini') drag.value = null })
+watch(completionPrompt, value => { if (value) closeDialog() })
+onMounted(() => {
+  window.addEventListener('resize', keepMiniInViewport)
+  void sync(fullScreen.value)
+})
+onUnmounted(() => {
+  window.removeEventListener('resize', keepMiniInViewport)
+  clearInterval(clockInterval)
+  closeDialog()
+})
 </script>
 
 <template>
@@ -114,14 +193,39 @@ onUnmounted(() => { clearInterval(clockInterval); closeDialog() })
         <div class="focus-actions" :inert="!fullScreen">
           <button type="button" @click="state.running ? pause() : start()">{{ shown.running ? '暂停' : '继续' }}</button>
           <button type="button" @click="end">结束</button>
+          <button type="button" @click="focusView = 'mini'">小窗</button>
         </div>
       </div>
     </div>
   </dialog>
+  <Teleport to="body">
+    <aside v-if="focusView === 'mini'" ref="mini" class="focus-mini" :style="miniStyle" aria-label="专注计时小窗">
+      <div class="focus-mini-top" :class="{ dragging: drag }" title="按住拖动小窗"
+        @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="stopDrag"
+        @pointercancel="stopDrag" @lostpointercapture="stopDrag">
+        <strong role="timer" :aria-label="clock">{{ clock }}</strong>
+        <button ref="expandButton" type="button" @click="focusView = 'full'">全屏</button>
+      </div>
+      <p class="focus-mini-task">{{ state.taskTitle }} · {{ state.running ? '专注中' : '已暂停' }}</p>
+      <div class="focus-actions">
+        <button type="button" @click="state.running ? pause() : start()">{{ state.running ? '暂停' : '继续' }}</button>
+        <button type="button" @click="end">结束</button>
+      </div>
+    </aside>
+  </Teleport>
+  <el-dialog :model-value="Boolean(completionPrompt)" append-to-body width="min(420px, calc(100vw - 24px))"
+    title="确认任务完成" :show-close="!confirming" :close-on-press-escape="!confirming"
+    :close-on-click-modal="false" @update:model-value="(value: boolean) => { if (!value) completionPrompt = null }">
+    <p>「{{ completionPrompt?.taskTitle }}」任务是否完成？</p>
+    <template #footer>
+      <button type="button" class="secondary-button" :disabled="confirming" @click="completionPrompt = null">否</button>
+      <button type="button" class="primary-button" :disabled="confirming" @click="confirmTask">{{ confirming ? '保存中…' : '是' }}</button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
-.focus-dialog { position:fixed; inset:0; margin:0; padding:0; width:100vw; height:100dvh; max-width:none; max-height:none; overflow:hidden; border:0; background:transparent; color:#f3f3f5; color-scheme:dark; }
+.focus-dialog { position:fixed; inset:0; margin:0; padding:0; width:100vw; height:100dvh; max-width:none; max-height:none; overflow:hidden; border:0; background:transparent; color:#f3f3f5; color-scheme:dark; transform-origin:top left; }
 .focus-dialog::backdrop { background:transparent; }
 .focus-shade { position:absolute; inset:0; background:#0a0a0b; opacity:0; }
 .focus-reveal { position:absolute; left:50vw; top:50vh; border-radius:50%; background:#0a0a0b; transform:translate(-50%,-50%) scale(0); will-change:transform; }
@@ -130,10 +234,19 @@ onUnmounted(() => { clearInterval(clockInterval); closeDialog() })
 .flip-clock { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(12px,4vw,60px); width:min(80vw,1130px,135vh); }
 .wall-clock,.focus-task { font-size:clamp(14px,1.4vw,21px); margin:0; text-align:center; }
 .focus-task { max-width:min(85vw,760px); overflow-wrap:anywhere; }
-.focus-actions { display:flex; gap:14px; }
+.focus-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; }
 .focus-actions button { min-width:104px; min-height:44px; border:1px solid #696971; border-radius:9px; background:#232326; color:#fff; }
 .focus-actions button:hover { background:#39393e; }
 .focus-actions button:focus-visible { outline:2px solid white; outline-offset:4px; }
+.focus-mini { position:fixed; z-index:90; inset:auto 16px 16px auto; width:min(250px, calc(100vw - 32px)); padding:12px; border:1px solid #505057; border-radius:12px; background:#17171a; color:#f3f3f5; box-shadow:0 8px 24px #0005; }
+.focus-mini-top { display:flex; align-items:center; justify-content:space-between; gap:12px; cursor:grab; touch-action:none; user-select:none; }
+.focus-mini-top.dragging { cursor:grabbing; }
+.focus-mini-top strong { font-size:26px; font-variant-numeric:tabular-nums; line-height:1; }
+.focus-mini-task { margin:8px 0 12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+.focus-mini .focus-actions { flex-wrap:nowrap; }
+.focus-mini button { min-width:0; min-height:32px; padding:4px 9px; border:1px solid #696971; border-radius:6px; background:#232326; color:#fff; font-size:13px; }
+.focus-mini .focus-actions button { flex:1; }
+@media (max-width:380px) { .focus-dialog .focus-actions button { min-width:76px; } }
 @media (prefers-reduced-motion: reduce) {
   .focus-stage { opacity:1; }
   .focus-reveal { transform:translate(-50%,-50%) scale(1); }

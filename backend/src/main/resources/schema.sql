@@ -244,6 +244,7 @@ CREATE TABLE IF NOT EXISTS group_member_state (
 );
 
 ALTER TABLE study_tasks ADD COLUMN IF NOT EXISTS checked_steps TEXT;
+ALTER TABLE study_tasks ADD COLUMN IF NOT EXISTS step_settings TEXT;
 ALTER TABLE study_tasks ADD COLUMN IF NOT EXISTS completed_on DATE;
 CREATE TABLE IF NOT EXISTS plan_feedback (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

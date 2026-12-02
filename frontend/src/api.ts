@@ -46,7 +46,7 @@ export type Goal = {
   status: string
 }
 export type Task = {
-  checklist: { key: string; text: string; done: boolean }[]
+  checklist: { key: string; text: string; done: boolean; pomodoroMinutes?: number }[]
   id: number
   goalId: number
   planId: number
